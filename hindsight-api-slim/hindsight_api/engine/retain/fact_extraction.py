@@ -145,6 +145,10 @@ class Fact(BaseModel):
     # Optional structured data
     entities: list[Entity] | None = None
     causal_relations: list["CausalRelation"] | None = None
+    tags: list[str] | None = Field(
+        default=None,
+        description="Auto-generated category tags for this fact (e.g., ['health', 'exercise']).",
+    )
 
 
 class CausalRelation(BaseModel):
@@ -197,6 +201,15 @@ class ExtractedFact(BaseModel):
     entities: list[Entity] | None = Field(default=None, description="People, places, concepts")
     causal_relations: list[FactCausalRelation] | None = Field(
         default=None, description="Links to previous facts (target_index < this fact's index)"
+    )
+    tags: list[str] | None = Field(
+        default=None,
+        description=(
+            "Relevant category tags for this fact. Extract 1-3 concise, lowercase tags "
+            "that describe what the fact is ABOUT (e.g., 'health', 'work', 'relationship', 'travel'). "
+            "Use short, simple keywords. Skip if no meaningful tags apply. "
+            "Examples: ['health', 'exercise'], ['career', 'promotion'], ['travel', 'japan']"
+        ),
     )
 
     @field_validator("entities", mode="before")
@@ -309,6 +322,16 @@ class ExtractedFactVerbose(BaseModel):
         "Example: fact #3 can only reference facts 0, 1, or 2. Max 2 relations per fact.",
     )
 
+    tags: list[str] | None = Field(
+        default=None,
+        description=(
+            "Relevant category tags for this fact. Extract 1-3 concise, lowercase tags "
+            "that describe what the fact is ABOUT (e.g., 'health', 'work', 'relationship', 'travel'). "
+            "Use short, simple keywords. Skip if no meaningful tags apply. "
+            "Examples: ['health', 'exercise'], ['career', 'promotion'], ['travel', 'japan']"
+        ),
+    )
+
     @field_validator("entities", mode="before")
     @classmethod
     def ensure_entities_list(cls, v):
@@ -352,6 +375,16 @@ class ExtractedFactNoCausal(BaseModel):
         description="Named entities, objects, and concepts from the fact.",
     )
 
+    tags: list[str] | None = Field(
+        default=None,
+        description=(
+            "Relevant category tags for this fact. Extract 1-3 concise, lowercase tags "
+            "that describe what the fact is ABOUT (e.g., 'health', 'work', 'relationship', 'travel'). "
+            "Use short, simple keywords. Skip if no meaningful tags apply. "
+            "Examples: ['health', 'exercise'], ['career', 'promotion'], ['travel', 'japan']"
+        ),
+    )
+
     @field_validator("entities", mode="before")
     @classmethod
     def ensure_entities_list(cls, v):
@@ -390,6 +423,16 @@ class VerbatimExtractedFact(BaseModel):
         description="'world' = objective/external facts. 'assistant' = first-person actions, experiences, or observations by the speaker."
     )
     entities: list[Entity] | None = Field(default=None, description="People, places, concepts")
+
+    tags: list[str] | None = Field(
+        default=None,
+        description=(
+            "Relevant category tags for this fact. Extract 1-3 concise, lowercase tags "
+            "that describe what the fact is ABOUT (e.g., 'health', 'work', 'relationship', 'travel'). "
+            "Use short, simple keywords. Skip if no meaningful tags apply. "
+            "Examples: ['health', 'exercise'], ['career', 'promotion'], ['travel', 'japan']"
+        ),
+    )
 
     @field_validator("entities", mode="before")
     @classmethod
@@ -554,7 +597,16 @@ ENTITIES
 ══════════════════════════════════════════════════════════════════════════
 
 Include: people names, organizations, places, key objects, abstract concepts (career, friendship, etc.)
-Always include "user" when fact is about the user.{examples}"""
+Always include "user" when fact is about the user.
+
+TAGS — CATEGORY LABELS
+══════════════════════════════════════════════════════════════════════════
+
+Extract 1-3 short, lowercase category tags that describe what this fact is ABOUT.
+Use simple keywords: health, work, relationship, travel, education, finance, etc.
+Examples: ['health', 'exercise'], ['career', 'promotion'], ['travel', 'japan']
+Skip if no meaningful tags apply.
+{examples}"""
 
 # Concise mode guidelines
 _CONCISE_GUIDELINES = """══════════════════════════════════════════════════════════════════════════
@@ -756,7 +808,15 @@ Extract ALL of the following from the fact:
 - Abstract concepts/themes (friendship, career growth, loss, celebration)
 
 ALWAYS include "user" when fact is about the user.
-Extract anything that could help link related facts together."""
+Extract anything that could help link related facts together.
+
+TAGS — CATEGORY LABELS
+══════════════════════════════════════════════════════════════════════════
+
+Extract 1-3 short, lowercase category tags that describe what this fact is ABOUT.
+Use simple keywords: health, work, relationship, travel, education, finance, etc.
+Examples: ['health', 'exercise'], ['career', 'promotion'], ['travel', 'japan']
+Skip if no meaningful tags apply."""
 
 
 # Causal relationships section - appended when causal extraction is enabled
@@ -1299,6 +1359,16 @@ async def _extract_facts_from_chunk(
 
                 if validated_entities:
                     fact_data["entities"] = validated_entities
+
+                # Extract auto-tags from LLM output
+                tags = get_value("tags")
+                if tags and isinstance(tags, list):
+                    # Normalize: lowercase, strip whitespace, filter empty
+                    fact_data["tags"] = [
+                        str(t).strip().lower() for t in tags if str(t).strip()
+                    ]
+                    # Limit to 3 tags max
+                    fact_data["tags"] = fact_data["tags"][:3]
 
                 # Add per-fact causal relations (only if enabled in config)
                 if extract_causal_links:
@@ -1980,7 +2050,17 @@ async def extract_facts_from_contents_batch_api(
                 validated_entities = []
 
             if validated_entities:
-                fact_data["entities"] = validated_entities
+                    fact_data["entities"] = validated_entities
+
+            # Extract auto-tags from LLM output
+            tags = get_value("tags")
+            if tags and isinstance(tags, list):
+                # Normalize: lowercase, strip whitespace, filter empty
+                fact_data["tags"] = [
+                    str(t).strip().lower() for t in tags if str(t).strip()
+                ]
+                # Limit to 3 tags max
+                fact_data["tags"] = fact_data["tags"][:3]
 
             # Causal relations
             if extract_causal_links:
@@ -2068,7 +2148,7 @@ async def extract_facts_from_contents_batch_api(
                 context=content.context,
                 mentioned_at=content.event_date,
                 metadata=content.metadata,
-                tags=content.tags,
+                tags=_merge_tags(content.tags, fact_from_llm.tags, config),
                 observation_scopes=content.observation_scopes,
             )
 
@@ -2261,7 +2341,7 @@ async def extract_facts_from_contents(
                         # mentioned_at: always the event_date (when the conversation/document occurred)
                         mentioned_at=content.event_date,
                         metadata=content.metadata,
-                        tags=content.tags,
+                        tags=_merge_tags(content.tags, fact_from_llm.tags, config),
                         observation_scopes=content.observation_scopes,
                     )
 
@@ -2288,7 +2368,7 @@ def _collapse_to_verbatim(facts: list[ExtractedFactType], chunks: list[ChunkMeta
 
     The LLM prompt asks for exactly one fact per chunk, but if it returns more,
     this collapses them: keeps the first fact as representative, overrides its
-    fact_text with the raw chunk text, and merges entities from any extra facts.
+    fact_text with the raw chunk text, and merges entities and tags from any extra facts.
     """
     chunk_text_map = {c.chunk_index: c.chunk_text for c in chunks}
     seen: dict[int, ExtractedFactType] = {}
@@ -2305,6 +2385,13 @@ def _collapse_to_verbatim(facts: list[ExtractedFactType], chunks: list[ChunkMeta
             for entity in fact.entities:
                 if entity not in representative.entities:
                     representative.entities.append(entity)
+            # Merge tags from extra facts into the representative
+            if fact.tags:
+                existing_tags = set(representative.tags or [])
+                for tag in fact.tags:
+                    if tag not in existing_tags:
+                        representative.tags.append(tag)
+                        existing_tags.add(tag)
 
     return result
 
@@ -2360,6 +2447,35 @@ def _add_temporal_offsets(facts: list[ExtractedFactType], contents: list[RetainC
             fact.occurred_end = parse_datetime_flexible(fact.occurred_end) + offset
         if fact.mentioned_at:
             fact.mentioned_at = parse_datetime_flexible(fact.mentioned_at) + offset
+
+
+def _merge_tags(content_tags: list[str], auto_tags: list[str] | None, config) -> list[str]:
+    """
+    Merge content-level tags with auto-generated tags from LLM.
+
+    When config.retain_auto_tags is enabled, auto-generated tags from the LLM
+    are combined with the content-level tags. Duplicate tags are deduplicated
+    while preserving order (content tags first, then auto tags).
+
+    Args:
+        content_tags: Content-level visibility tags (always included)
+        auto_tags: Auto-generated tags from LLM (optional, None when disabled)
+        config: Resolved HindsightConfig
+
+    Returns:
+        Combined and deduplicated tags list
+    """
+    if not auto_tags or not getattr(config, "retain_auto_tags", False):
+        return content_tags
+
+    # Merge content tags with auto tags, deduplicated
+    all_tags = list(content_tags)
+    existing = set(content_tags)
+    for t in auto_tags:
+        if t and t not in existing:
+            all_tags.append(t)
+            existing.add(t)
+    return all_tags
 
 
 def _inject_label_tags(facts: list[ExtractedFactType], config) -> None:
