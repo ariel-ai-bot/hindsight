@@ -113,6 +113,21 @@ def _sanitize_text(text: str | None) -> str | None:
     return sanitize_llm_output(text)
 
 
+def _normalize_tags(raw_tags: list) -> list[str]:
+    """
+    Normalize tags from LLM output: lowercase, strip whitespace, filter empty, limit to 3.
+
+    Args:
+        raw_tags: Raw tags list from LLM response
+
+    Returns:
+        Normalized tags list (max 3 items)
+    """
+    if not raw_tags:
+        return []
+    return [str(t).strip().lower() for t in raw_tags if str(t).strip()][:3]
+
+
 class Entity(BaseModel):
     """An entity extracted from text."""
 
@@ -147,7 +162,12 @@ class Fact(BaseModel):
     causal_relations: list["CausalRelation"] | None = None
     tags: list[str] | None = Field(
         default=None,
-        description="Auto-generated category tags for this fact (e.g., ['health', 'exercise']).",
+        description=(
+            "Relevant category tags for this fact. Extract 1-3 concise, lowercase tags "
+            "that describe what the fact is ABOUT (e.g., 'health', 'work', 'relationship', 'travel'). "
+            "Use short, simple keywords. Skip if no meaningful tags apply. "
+            "Examples: ['health', 'exercise'], ['career', 'promotion'], ['travel', 'japan']"
+        ),
     )
 
 
@@ -690,7 +710,10 @@ RULES:
 - Extract all entities (people, places, organizations, objects, concepts).
 - Extract temporal information (occurred_start, occurred_end, fact_kind, when).
 - Extract location (where) and people (who).
-- fact_type: use "world" unless the content is clearly an interaction with the assistant."""
+- fact_type: use "world" unless the content is clearly an interaction with the assistant.
+- Extract 1-3 short, lowercase category tags describing what this chunk is ABOUT.
+  Use simple keywords: health, work, relationship, travel, education, finance, etc.
+  Skip if no meaningful tags apply."""
 
 VERBATIM_FACT_EXTRACTION_PROMPT = _BASE_FACT_EXTRACTION_PROMPT.format(
     retain_mission_section="{retain_mission_section}",
@@ -1361,14 +1384,9 @@ async def _extract_facts_from_chunk(
                     fact_data["entities"] = validated_entities
 
                 # Extract auto-tags from LLM output
-                tags = get_value("tags")
-                if tags and isinstance(tags, list):
-                    # Normalize: lowercase, strip whitespace, filter empty
-                    fact_data["tags"] = [
-                        str(t).strip().lower() for t in tags if str(t).strip()
-                    ]
-                    # Limit to 3 tags max
-                    fact_data["tags"] = fact_data["tags"][:3]
+                raw_tags = get_value("tags")
+                if raw_tags and isinstance(raw_tags, list):
+                    fact_data["tags"] = _normalize_tags(raw_tags)
 
                 # Add per-fact causal relations (only if enabled in config)
                 if extract_causal_links:
@@ -2053,14 +2071,9 @@ async def extract_facts_from_contents_batch_api(
                     fact_data["entities"] = validated_entities
 
             # Extract auto-tags from LLM output
-            tags = get_value("tags")
-            if tags and isinstance(tags, list):
-                # Normalize: lowercase, strip whitespace, filter empty
-                fact_data["tags"] = [
-                    str(t).strip().lower() for t in tags if str(t).strip()
-                ]
-                # Limit to 3 tags max
-                fact_data["tags"] = fact_data["tags"][:3]
+            raw_tags = get_value("tags")
+            if raw_tags and isinstance(raw_tags, list):
+                fact_data["tags"] = _normalize_tags(raw_tags)
 
             # Causal relations
             if extract_causal_links:
@@ -2465,6 +2478,8 @@ def _merge_tags(content_tags: list[str], auto_tags: list[str] | None, config) ->
     Returns:
         Combined and deduplicated tags list
     """
+    from ...config import HindsightConfig
+
     if not auto_tags or not getattr(config, "retain_auto_tags", False):
         return content_tags
 
